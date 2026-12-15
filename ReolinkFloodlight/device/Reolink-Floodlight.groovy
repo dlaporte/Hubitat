@@ -6,6 +6,9 @@
  *  Documentation: https://github.com/dlaporte/Hubitat/blob/main/ReolinkFloodlight/README.md
  *
  *  Changelog:
+ *  v0.11.1 (2026-12-15) - Set Microphone works: it sends the camera's whole encoding block
+ *         back with only audio changed (a SetEnc with just the audio flag was accepted and
+ *         ignored), then shows what the camera reports and warns if it didn't take.
  *  v0.11.0 (2026-11-23) - Use HTTPS setting (off by default): the login, commands and snapshot
  *         URL go over HTTPS, accepting the camera's self-signed certificate. Reboot command;
  *         for 5 minutes after it, the camera being unreachable isn't logged as an error.
@@ -57,7 +60,7 @@ import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import groovy.transform.Field
 
-@Field static final String VERSION = "0.11.0"
+@Field static final String VERSION = "0.11.1"
 @Field static final long REBOOT_WINDOW_MS = 300_000L   // failures this soon after Reboot are expected
 
 // WhiteLed "mode" values, by index.
@@ -445,15 +448,44 @@ def setDayNightModeHandler(result, data) {
     applySetResult(result, "dayNightMode", data.mode, "setDayNightMode")
 }
 
+// The camera answers OK to a SetEnc that carries only the audio flag, and changes
+// nothing. So this reads the whole Enc block, sends it back with only audio changed,
+// then reads it again and shows what the camera actually has.
 def setMicrophone(String value) {
     if (!(value in ["On", "Off"])) { log.error "invalid microphone state '${value}'"; return }
-    Integer v = (value == "On") ? 1 : 0
-    sendCmd([[cmd: "SetEnc", param: [Enc: [channel: 0, audio: v]]]],
-            "setMicrophoneHandler", [value: value])
+    sendCmd([[cmd: "GetEnc", param: [channel: 0]]], "setMicrophoneEncHandler", [value: value])
 }
 
+def setMicrophoneEncHandler(result, data) {
+    Map enc = (result && result[0]?.code == 0) ? (result[0].value?.Enc as Map) : null
+    if (!enc) {
+        log.error "setMicrophone failed: couldn't read the camera's encoding settings: ${result}"
+        return
+    }
+    Map newEnc = new LinkedHashMap(enc)
+    newEnc.audio = (data.value == "On") ? 1 : 0
+    sendCmd([[cmd: "SetEnc", param: [Enc: newEnc]]], "setMicrophoneHandler", [value: data.value])
+}
+
+// SetEnc's reply. The name predates 0.11.1; it's kept so a reply in flight during a
+// code update still lands.
 def setMicrophoneHandler(result, data) {
-    applySetResult(result, "microphone", data.value, "setMicrophone")
+    if (!(result && result[0]?.code == 0)) {
+        log.error "setMicrophone failed: ${result}"
+        return
+    }
+    sendCmd([[cmd: "GetEnc", param: [channel: 0]]], "setMicrophoneCheckHandler", [value: data.value])
+}
+
+def setMicrophoneCheckHandler(result, data) {
+    def audio = (result && result[0]?.code == 0) ? result[0].value?.Enc?.audio : null
+    if (audio == null) {
+        log.warn "couldn't confirm microphone ${data.value}: ${result}"
+        return
+    }
+    String actual = (audio == 1) ? "On" : "Off"
+    emitDesc("microphone", actual)
+    if (actual != data.value) log.warn "${device.displayName} didn't take microphone ${data.value} (it reports ${actual})"
 }
 
 def setPowerLED(String value) {

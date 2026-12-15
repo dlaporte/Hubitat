@@ -57,7 +57,7 @@ test("initialize removes the old debug setting and records driverVersion") {
     d.settings.debug = true
     d.call("initialize")
     assert d.device.removedSettings.contains("debug")
-    assert d.device.data.driverVersion == "0.11.0"
+    assert d.device.data.driverVersion == "0.11.1"
 }
 
 test("logsOff is scheduled after unschedule, so Initialize can't cancel it") {
@@ -85,7 +85,7 @@ test("updated logs 'Preferences saved' and re-initializes") {
     def d = fresh()
     d.call("updated")
     assert d.log.at("info").contains("Preferences saved")
-    assert d.device.data.driverVersion == "0.11.0"
+    assert d.device.data.driverVersion == "0.11.1"
 }
 
 // ---- Logging ----
@@ -242,17 +242,79 @@ test("floodlight mode names come from one table") {
     assert d.http[0].params.body.contains('"mode":3')
 }
 
-test("the four setter handlers still update their attributes") {
+test("the three simple setter handlers still update their attributes") {
     def d = withToken(fresh())
     def ok = [[code: 0]]
     d.call("setIRModeHandler", ok, [mode: "Off"])
     d.call("setDayNightModeHandler", ok, [mode: "Color"])
-    d.call("setMicrophoneHandler", ok, [value: "On"])
     d.call("setPowerLEDHandler", ok, [value: "Off"])
-    assert d.device.current.subMap(["IRMode", "dayNightMode", "microphone", "powerLED"]) ==
-            [IRMode: "Off", dayNightMode: "Color", microphone: "On", powerLED: "Off"]
+    assert d.device.current.subMap(["IRMode", "dayNightMode", "powerLED"]) ==
+            [IRMode: "Off", dayNightMode: "Color", powerLED: "Off"]
     d.call("setIRModeHandler", [[code: 1]], [mode: "Auto"])
     assert d.log.at("error").any { it.startsWith("setIRMode failed") }
+}
+
+// ---- Fixes: Set Microphone ----
+
+// GetEnc's Enc block as an Elite Floodlight WiFi (firmware v3.2.0.4941) returns it.
+final Map ENC = [audio: 1, channel: 0,
+        mainStream: [bitRate: 5120, frameRate: 20, gop: 2, height: 1552, profile: "High", size: "5120*1552", vType: "h265", width: 5120],
+        subStream: [bitRate: 1024, frameRate: 20, gop: 4, height: 576, profile: "High", size: "1920*576", vType: "h264", width: 1920]]
+def encReply = { Map enc -> [[cmd: "GetEnc", code: 0, value: [Enc: enc]]] }
+def bodyOf = { Map req -> new groovy.json.JsonSlurper().parseText(req.params.body as String) }
+
+test("Set Microphone sends the whole Enc block back with only audio changed") {
+    // A SetEnc carrying only the audio flag is answered OK and ignored by the camera.
+    def d = withToken(fresh())
+    d.call("setMicrophone", "Off")
+    assert cmdsOf(d.http[0]) == ["GetEnc"]
+    d.reply(d.http[0], json: encReply(ENC))
+    def set = d.httpMatching("cmd=SetEnc")
+    assert set.size() == 1
+    assert bodyOf(set[0])[0].param.Enc == ENC + [audio: 0]
+}
+
+test("Set Microphone shows what the camera reports afterwards") {
+    def d = withToken(fresh())
+    d.call("setMicrophone", "Off")
+    d.reply(d.http[0], json: encReply(ENC))
+    d.reply(d.httpMatching("cmd=SetEnc")[0], json: [[cmd: "SetEnc", code: 0, value: [rspCode: 200]]])
+    def check = d.httpMatching("cmd=GetEnc")
+    assert check.size() == 1
+    d.reply(check[0], json: encReply(ENC + [audio: 0]))
+    assert d.device.current.microphone == "Off"
+    assert d.log.at("warn").isEmpty() && d.log.at("error").isEmpty()
+}
+
+test("Set Microphone warns when the camera didn't take it, and shows the real value") {
+    def d = withToken(fresh())
+    d.call("setMicrophone", "Off")
+    d.reply(d.http[0], json: encReply(ENC))
+    d.reply(d.httpMatching("cmd=SetEnc")[0], json: [[cmd: "SetEnc", code: 0, value: [rspCode: 200]]])
+    d.reply(d.httpMatching("cmd=GetEnc")[0], json: encReply(ENC))
+    assert d.device.current.microphone == "On"
+    assert d.log.at("warn") == ["Driveway Camera didn't take microphone Off (it reports On)"]
+}
+
+test("Set Microphone sends nothing when the Enc block can't be read") {
+    def d = withToken(fresh())
+    d.device.current.microphone = "On"
+    d.call("setMicrophone", "Off")
+    d.reply(d.http[0], json: [[cmd: "GetEnc", code: 1, error: [rspCode: -4, detail: "param error"]]])
+    assert d.httpMatching("cmd=SetEnc").isEmpty()
+    assert d.device.current.microphone == "On"
+    assert d.log.at("error").any { it.startsWith("setMicrophone failed") }
+}
+
+test("Set Microphone logs an error and changes nothing when SetEnc fails") {
+    def d = withToken(fresh())
+    d.device.current.microphone = "On"
+    d.call("setMicrophone", "Off")
+    d.reply(d.http[0], json: encReply(ENC))
+    d.reply(d.httpMatching("cmd=SetEnc")[0], json: [[cmd: "SetEnc", code: 1, error: [rspCode: -4, detail: "param error"]]])
+    assert d.httpMatching("cmd=GetEnc").isEmpty()
+    assert d.device.current.microphone == "On"
+    assert d.log.at("error").any { it.startsWith("setMicrophone failed") }
 }
 
 // ---- Fixes: outage handling and healthStatus ----
