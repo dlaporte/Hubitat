@@ -94,7 +94,7 @@ SwitchLevel capabilities, `Initialize` and `Refresh`, plus:
 - `Set Lighting Schedule (startTime, endTime)` — HH:mm format
 - `Set IR Mode (mode)` — Auto / Off
 - `Set Day Night Mode (mode)` — Auto / Color / Black&White
-- `Set Microphone (state)` — On / Off
+- `Set Microphone (state)` — On / Off: the Reolink app's **Record Audio**. `microphone` shows what the camera reports afterwards, with a warning if it didn't take
 - `Set Power LED (state)` — On / Off (only on models with a controllable status LED)
 - `Reboot` — restarts the camera. It's unreachable for a minute or two; for 5 minutes the driver doesn't log that as an error, then logs one "back after" line. Needs an admin camera account
 
