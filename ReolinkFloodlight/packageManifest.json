@@ -1,11 +1,11 @@
 {
   "packageName": "Reolink Floodlight Camera",
   "author": "David LaPorte",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "minimumHEVersion": "2.2.9",
-  "dateReleased": "2026-11-23",
+  "dateReleased": "2026-12-15",
   "documentationLink": "https://github.com/dlaporte/Hubitat/blob/main/ReolinkFloodlight/README.md",
-  "releaseNotes": "New Use HTTPS setting (off by default): the login, commands and snapshot URL go over HTTPS, accepting the camera's self-signed certificate. New Reboot command; for 5 minutes after it, the camera being unreachable isn't logged as an error, and one line says when it's back. healthStatus changes are logged once. Includes 0.10.1's clearer title for the keep-on setting. Requires Hubitat 2.2.9+.",
+  "releaseNotes": "Set Microphone works: it sends the camera's whole encoding block back with only the audio flag changed (cameras accepted and ignored the audio flag on its own), then shows what the camera reports and warns if it didn't take. Requires Hubitat 2.2.9+.",
   "drivers": [
     {
       "id": "c1f9a4d2-3e8b-4f5c-9d2e-7a1b6c4f0d3e",
